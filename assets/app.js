@@ -120,7 +120,7 @@
         case "<": return "&lt;";
         case ">": return "&gt;";
         case '"': return "&quot;";
-        default: return "&#39;";
+        default: return "'";
       }
     });
   }
@@ -157,7 +157,7 @@
 
   function highlightText(text) {
     const safe = esc(text || "").replace(/\n/g, "<br>");
-    return safe.replace(/(#[\p{L}\p{N}_]+)/gu, '<span class="hashtag">$1</span>');
+    return safe.replace(/(#(?!\d+;)[\p{L}\p{N}_]+)/gu, '<span class="hashtag">$1</span>');
   }
 
   let toastTimer = 0;
