@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#09090b">
+  <meta name="color-scheme" content="dark">
+  <title>X Clips — 멤버 클립 모아보기</title>
+  <meta name="description" content="X(트위터)에 올라오는 멤버별 클립을 날짜·멤버별로 모아 보는 비공식 팬 페이지">
+  <meta property="og:title" content="X Clips — 멤버 클립 모아보기">
+  <meta property="og:description" content="X(트위터)에 올라오는 멤버별 클립을 날짜·멤버별로 모아 보는 비공식 팬 페이지">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./" aria-label="X Clips 홈">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+        </span>
+        <span class="brand-text">X Clips</span>
+      </a>
+      <div class="top-right">
+        <span class="updated" id="updated">불러오는 중…</span>
+        <button type="button" class="icon-btn" id="refreshBtn" aria-label="새로고침" title="새로고침">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-head">
+    <div class="page-head-inner">
+      <div class="title-row">
+        <h1>멤버 클립 모아보기</h1>
+        <span class="total-badge" id="totalBadge">–</span>
+      </div>
+      <div class="searchbox">
+        <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input id="searchInput" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+               placeholder="문구 · 작성자 · 해시태그 검색" aria-label="클립 검색">
+        <button type="button" class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls" id="controls">
+    <div class="controls-inner">
+      <div class="member-row">
+        <div class="pills" id="memberPills" role="tablist" aria-label="멤버 선택"></div>
+      </div>
+      <div class="sort-row">
+        <div class="segment" id="sortSegment" role="tablist" aria-label="정렬">
+          <button type="button" class="seg-btn" data-sort="latest" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+            최신순
+          </button>
+          <button type="button" class="seg-btn" data-sort="popular" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+            인기순
+          </button>
+        </div>
+        <span class="result-count" id="resultCount" aria-live="polite"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="datebar" id="dateBar">
+    <div class="pills date-pills" id="datePills" role="tablist" aria-label="날짜 선택"></div>
+  </div>
+
+  <main class="feed" id="feed" aria-live="polite">
+    <div class="skeleton-grid" id="skeleton" aria-hidden="true">
+      <div class="sk-card"><div class="sk-thumb"></div><div class="sk-body"><div class="sk-line w40"></div><div class="sk-line"></div><div class="sk-line w70"></div><div class="sk-line w30"></div></div></div>
+      <div class="sk-card"><div class="sk-thumb"></div><div class="sk-body"><div class="sk-line w40"></div><div class="sk-line"></div><div class="sk-line w70"></div><div class="sk-line w30"></div></div></div>
+      <div class="sk-card"><div class="sk-thumb"></div><div class="sk-body"><div class="sk-line w40"></div><div class="sk-line"></div><div class="sk-line w70"></div><div class="sk-line w30"></div></div></div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <p class="footer-main">비공식 팬 메이드 · 클립의 모든 권리는 원작자와 멤버에게 있습니다</p>
+    <p class="footer-sub">매일 오전 7시(KST)에 자동으로 모아요 · 영상은 X에서 원본으로 열려요</p>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
