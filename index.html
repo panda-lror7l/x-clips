@@ -11,10 +11,15 @@
   <meta property="og:description" content="X(트위터)에 올라오는 멤버별 클립을 날짜·멤버별로 모아 보는 비공식 팬 페이지">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="X Clips">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="assets/style.css?v=2">
-  <script src="assets/app.js?v=2" defer></script>
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/style.css?v=3">
+  <script src="assets/app.js?v=3" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -36,6 +41,12 @@
 
   <div class="page-head">
     <div class="page-head-inner">
+      <div class="offline-badge" id="offlineBadge" role="status" aria-live="polite" hidden>
+        <i class="dot" aria-hidden="true"></i>
+        <span>오프라인 모드</span>
+        <span class="sep" aria-hidden="true">·</span>
+        <span class="sub" id="offlineSynced">마지막 동기화 —</span>
+      </div>
       <div class="title-row">
         <h1>멤버 클립 모아보기</h1>
         <span class="total-badge" id="totalBadge">–</span>

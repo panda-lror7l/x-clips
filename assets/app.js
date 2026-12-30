@@ -4,6 +4,7 @@
   const DATA_URL = "https://raw.githubusercontent.com/panda-lror7l/chzzk-vod-worker/x-clips-data/clips.json";
   const PAGE_SIZE = 60;
   const KST_TZ = "Asia/Seoul";
+  const SYNC_KEY = "xclips-synced-at";
 
   const MEMBER_META = {
     yuni: { color: "#b39dff", emoji: "☪️", short: "유니" },
@@ -45,6 +46,9 @@
     query: "",
     limit: PAGE_SIZE,
     loading: false,
+    offline: typeof navigator !== "undefined" && navigator.onLine === false,
+    fromCache: false,
+    lastSyncAt: 0,
   };
 
   const els = {
@@ -63,6 +67,8 @@
     toast: document.getElementById("toast"),
     topbar: document.querySelector(".topbar"),
     controls: document.getElementById("controls"),
+    offlineBadge: document.getElementById("offlineBadge"),
+    offlineSynced: document.getElementById("offlineSynced"),
   };
 
   // ---------------------------------------------------------------- helpers
@@ -166,6 +172,66 @@
     els.toast.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => els.toast.classList.remove("show"), 1800);
+  }
+
+  function readStoredSync() {
+    try {
+      const value = Number(localStorage.getItem(SYNC_KEY));
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  async function readCachedSync() {
+    try {
+      if (!("caches" in window)) return 0;
+      const cache = await caches.open("x-clips-data");
+      const hit = await cache.match(DATA_URL);
+      const value = Number(hit && hit.headers.get("x-clips-synced-at")) || 0;
+      return value > 0 ? value : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function askServiceWorker() {
+    return new Promise((resolve) => {
+      const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
+      if (!controller) {
+        resolve(null);
+        return;
+      }
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(null), 400);
+      channel.port1.onmessage = (event) => {
+        clearTimeout(timer);
+        const data = event.data;
+        resolve(data && typeof data.fromCache === "boolean" ? data.fromCache : null);
+      };
+      controller.postMessage({ type: "data-source" }, [channel.port2]);
+    });
+  }
+
+  function writeStoredSync(ms) {
+    try {
+      localStorage.setItem(SYNC_KEY, String(ms));
+    } catch (_) {}
+  }
+
+  function syncTimeText(ms) {
+    const d = new Date(ms);
+    return `${dateFmt.format(d).slice(5).replace("-", ".")} ${timeFmt.format(d)}`;
+  }
+
+  function renderSyncBadge() {
+    if (!els.offlineBadge) return;
+    const offline = state.offline || navigator.onLine === false;
+    els.offlineBadge.hidden = !offline;
+    if (!offline || !els.offlineSynced) return;
+    els.offlineSynced.textContent = state.lastSyncAt
+      ? `마지막 동기화 ${syncTimeText(state.lastSyncAt)}`
+      : "저장된 데이터 없음";
   }
 
   function syncStickyMetrics() {
@@ -461,9 +527,10 @@
 
   function showError(error) {
     if (els.skeleton) els.skeleton.hidden = true;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     els.feed.innerHTML =
-      `<div class="error-box"><strong>클립을 불러오지 못했어요</strong>` +
-      `<div>잠시 뒤 다시 시도해 주세요.</div>` +
+      `<div class="error-box"><strong>${offline ? "오프라인 상태예요" : "클립을 불러오지 못했어요"}</strong>` +
+      `<div>${offline ? "인터넷에 연결된 뒤 다시 시도해 주세요." : "잠시 뒤 다시 시도해 주세요."}</div>` +
       `<button type="button" id="retryBtn">다시 불러오기</button></div>`;
     els.resultCount.textContent = "";
     console.error("[x-clips] load failed", error);
@@ -479,11 +546,32 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const doc = await res.json();
       state.limit = PAGE_SIZE;
+      const cachedAt = await readCachedSync();
+      let fromCache = res.headers.get("x-clips-cache") === "hit";
+      if (!fromCache) {
+        const swAnswer = await askServiceWorker();
+        fromCache = swAnswer === null ? navigator.onLine === false : swAnswer;
+      }
+      if (fromCache) {
+        state.offline = true;
+        state.fromCache = true;
+        if (cachedAt) state.lastSyncAt = cachedAt;
+      } else {
+        state.offline = false;
+        state.fromCache = false;
+        state.lastSyncAt = cachedAt || Date.now();
+        writeStoredSync(state.lastSyncAt);
+      }
+      renderSyncBadge();
       ingest(doc);
-      if (manual) showToast("최신 정보로 업데이트했어요");
+      if (manual) {
+        showToast(fromCache ? "저장된 스냅샷을 불러왔어요" : "최신 정보로 업데이트했어요");
+      }
     } catch (error) {
+      state.offline = navigator.onLine === false;
+      renderSyncBadge();
       if (manual && state.clips.length) {
-        showToast("업데이트 실패 — 잠시 뒤 다시 시도해 주세요");
+        showToast(state.offline ? "오프라인 상태예요" : "업데이트 실패 — 잠시 뒤 다시 시도해 주세요");
       } else {
         showError(error);
       }
@@ -640,6 +728,29 @@
   }
 
   syncStickyMetrics();
+
+  state.lastSyncAt = readStoredSync();
+  renderSyncBadge();
+
+  window.addEventListener("offline", () => {
+    state.offline = true;
+    renderSyncBadge();
+  });
+
+  window.addEventListener("online", () => {
+    state.offline = false;
+    renderSyncBadge();
+    if (state.fromCache || !state.clips.length) loadData();
+  });
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .catch(() => {});
+    });
+  }
+
   loadData();
 
   // auto refresh when tab comes back after 10 minutes

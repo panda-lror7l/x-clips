@@ -189,6 +189,48 @@ img {
   padding: 18px 14px 12px;
 }
 
+.offline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 10px;
+  padding: 4px 10px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.26);
+  background: rgba(251, 191, 36, 0.08);
+  color: #fcd34d;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.offline-badge[hidden] {
+  display: none;
+}
+
+.offline-badge .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
+  flex: none;
+}
+
+.offline-badge .sep {
+  opacity: 0.45;
+}
+
+.offline-badge .sub {
+  color: rgba(252, 211, 77, 0.74);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .title-row {
   display: flex;
   align-items: center;
