@@ -5,6 +5,11 @@
   const PAGE_SIZE = 60;
   const KST_TZ = "Asia/Seoul";
   const SYNC_KEY = "xclips-synced-at";
+  const GROUP_MIN_CHARS = 6;
+  const GROUP_CONTAIN_MIN = 8;
+  const GROUP_CONTAIN_RATIO = 0.6;
+  const GROUP_DICE_MIN = 0.9;
+  const MEMO_LIMIT = 24;
 
   const MEMBER_META = {
     yuni: { color: "#b39dff", emoji: "☪️", short: "유니" },
@@ -33,6 +38,8 @@
     copy: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     check: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>',
     external: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>',
+    layers: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>',
+    chevron: '<svg class="chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   };
 
   const state = {
@@ -44,6 +51,13 @@
     sort: "latest",
     date: "all",
     query: "",
+    dates: [],
+    groups: [],
+    groupLookup: new Map(),
+    viewGroups: new Map(),
+    expanded: new Set(),
+    memo: new Map(),
+    sceneCount: 0,
     limit: PAGE_SIZE,
     loading: false,
     offline: typeof navigator !== "undefined" && navigator.onLine === false,
@@ -62,6 +76,7 @@
     resultCount: document.getElementById("resultCount"),
     datePills: document.getElementById("datePills"),
     dateBar: document.getElementById("dateBar"),
+    activeFilters: document.getElementById("activeFilters"),
     feed: document.getElementById("feed"),
     skeleton: document.getElementById("skeleton"),
     toast: document.getElementById("toast"),
@@ -164,6 +179,116 @@
   function highlightText(text) {
     const safe = esc(text || "").replace(/\n/g, "<br>");
     return safe.replace(/(#(?!\d+;)[\p{L}\p{N}_]+)/gu, '<span class="hashtag">$1</span>');
+  }
+
+  // ---------------------------------------------------------------- scene grouping
+
+  function sceneClean(text) {
+    return String(text || "")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/#[^\s#]+/g, " ")
+      .replace(/[ㅋㅎ]{2,}/g, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "");
+  }
+
+  function bigramSet(text) {
+    const set = new Set();
+    for (let i = 0; i < text.length - 1; i++) set.add(text.slice(i, i + 2));
+    return set;
+  }
+
+  function digitSignature(text) {
+    const runs = text.match(/\d+/g);
+    return runs ? runs.join(",") : "";
+  }
+
+  function diceSets(a, b) {
+    if (!a.size || !b.size) return 0;
+    const small = a.size <= b.size ? a : b;
+    const big = small === a ? b : a;
+    let common = 0;
+    for (const gram of small) if (big.has(gram)) common++;
+    return (2 * common) / (a.size + b.size);
+  }
+
+  function sceneSimilarity(a, b) {
+    const x = a._clean;
+    const y = b._clean;
+    if (x.length < GROUP_MIN_CHARS || y.length < GROUP_MIN_CHARS) return 0;
+    if (x === y) return 1;
+    const dice = diceSets(a._grams, b._grams);
+    const short = x.length <= y.length ? x : y;
+    const long = x.length <= y.length ? y : x;
+    if (
+      short.length >= GROUP_CONTAIN_MIN &&
+      short.length / long.length >= GROUP_CONTAIN_RATIO &&
+      long.includes(short)
+    ) {
+      return Math.max(dice, 0.93);
+    }
+    if (a._digits !== b._digits) return 0;
+    return dice >= GROUP_DICE_MIN ? dice : 0;
+  }
+
+  function buildGroups(clips) {
+    const buckets = new Map();
+    for (const clip of clips) {
+      const key = `${clip.member}\u0000${clip.date || ""}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(key, bucket);
+      }
+      bucket.push(clip);
+    }
+    const groups = [];
+    for (const bucket of buckets.values()) {
+      bucket.sort(
+        (a, b) =>
+          (Number(b.t) || 0) - (Number(a.t) || 0) ||
+          String(b.id).localeCompare(String(a.id))
+      );
+      const index = new Map();
+      for (const clip of bucket) {
+        const candidates = new Set();
+        if (clip._clean.length >= GROUP_MIN_CHARS) {
+          for (const gram of clip._grams) {
+            const hits = index.get(gram);
+            if (hits) for (const group of hits) candidates.add(group);
+          }
+        }
+        let best = null;
+        let bestScore = 0;
+        for (const group of candidates) {
+          const score = sceneSimilarity(clip, group.anchor);
+          if (score > bestScore) {
+            bestScore = score;
+            best = group;
+          }
+          if (bestScore >= 1) break;
+        }
+        if (best) {
+          best.rows.push(clip);
+          clip._groupKey = best.key;
+        } else {
+          const group = { key: `g:${clip.id}`, anchor: clip, rows: [clip] };
+          clip._groupKey = group.key;
+          groups.push(group);
+          if (clip._clean.length >= GROUP_MIN_CHARS) {
+            for (const gram of clip._grams) {
+              let hits = index.get(gram);
+              if (!hits) {
+                hits = [];
+                index.set(gram, hits);
+              }
+              hits.push(group);
+            }
+          }
+        }
+      }
+    }
+    return groups;
   }
 
   let toastTimer = 0;
@@ -275,8 +400,35 @@
     state.memberMap = {};
     for (const m of state.members) state.memberMap[m.id] = m;
 
+    for (const clip of state.clips) {
+      const member = state.memberMap[clip.member];
+      clip._clean = sceneClean(clip.text);
+      clip._grams = bigramSet(clip._clean);
+      clip._digits = digitSignature(clip._clean);
+      clip._search = [
+        clip.text,
+        clip.name,
+        clip.handle,
+        clip.tag,
+        clip.member,
+        member && member.name,
+        member && member.short,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+    }
+    state.groups = buildGroups(state.clips);
+    state.groupLookup = new Map(state.groups.map((group) => [group.key, group]));
+    state.sceneCount = state.groups.length;
+    state.memo.clear();
+    for (const key of [...state.expanded]) {
+      if (!state.groupLookup.has(key)) state.expanded.delete(key);
+    }
+    state.dates = collectDates();
+
     if (state.member !== "all" && !state.memberMap[state.member]) state.member = "all";
-    if (state.date !== "all" && !dateSet().has(state.date)) state.date = "all";
+    if (state.date !== "all" && !state.dates.includes(state.date)) state.date = "all";
 
     const updatedAt = doc && (doc.updatedAtMs || (doc.updatedAt ? Date.parse(doc.updatedAt) : 0));
     if (updatedAt) {
@@ -286,6 +438,7 @@
       els.updated.textContent = "업데이트 정보 없음";
     }
     els.totalBadge.textContent = `${state.clips.length}개`;
+    els.totalBadge.title = `클립 ${state.clips.length}개 · 장면 ${state.sceneCount}개`;
     els.updated.title = doc && doc.updatedAt ? doc.updatedAt : "";
 
     renderMemberPills();
@@ -294,10 +447,10 @@
     syncStickyMetrics();
   }
 
-  function dateSet() {
+  function collectDates() {
     const set = new Set();
     for (const clip of state.clips) if (clip.date) set.add(clip.date);
-    return set;
+    return [...set].sort().reverse();
   }
 
   function countForMember(id) {
@@ -329,7 +482,7 @@
   }
 
   function renderDatePills() {
-    const dates = [...dateSet()].sort().reverse();
+    const dates = state.dates;
     if (!dates.length) {
       els.dateBar.hidden = true;
       els.datePills.innerHTML = "";
@@ -349,25 +502,46 @@
 
   // ---------------------------------------------------------------- filtering
 
-  function filteredClips() {
-    const q = state.query.trim().toLowerCase();
-    const list = state.clips.filter((clip) => {
-      if (state.member !== "all" && clip.member !== state.member) return false;
-      if (state.date !== "all" && clip.date !== state.date) return false;
-      if (!q) return true;
-      const hay = `${clip.text || ""} ${clip.name || ""} ${clip.handle || ""} ${clip.tag || ""} ${clip.member || ""}`.toLowerCase();
-      return hay.includes(q);
-    });
+  function compareClips(a, b) {
     if (state.sort === "popular") {
-      list.sort((a, b) => {
-        const diff = (Number(b.likes) || 0) - (Number(a.likes) || 0);
-        if (diff) return diff;
-        const vdiff = (Number(b.views) || 0) - (Number(a.views) || 0);
-        if (vdiff) return vdiff;
-        return (Number(b.t) || 0) - (Number(a.t) || 0);
-      });
+      const likes = (Number(b.likes) || 0) - (Number(a.likes) || 0);
+      if (likes) return likes;
+      const views = (Number(b.views) || 0) - (Number(a.views) || 0);
+      if (views) return views;
     }
-    return list;
+    const time = (Number(b.t) || 0) - (Number(a.t) || 0);
+    if (time) return time;
+    return String(b.id).localeCompare(String(a.id));
+  }
+
+  function filterKey() {
+    return `${state.member}|${state.date}|${state.sort}|${state.query.trim().toLowerCase()}`;
+  }
+
+  function filteredGroups() {
+    const key = filterKey();
+    if (state.memo.has(key)) return state.memo.get(key);
+    const words = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const groups = [];
+    let clipCount = 0;
+    for (const group of state.groups) {
+      if (state.member !== "all" && group.anchor.member !== state.member) continue;
+      if (state.date !== "all" && group.anchor.date !== state.date) continue;
+      let rows = group.rows;
+      if (words.length) {
+        rows = rows.filter((clip) => words.every((word) => clip._search.includes(word)));
+        if (!rows.length) continue;
+      }
+      if (rows === group.rows) rows = rows.slice();
+      rows.sort(compareClips);
+      groups.push({ key: group.key, head: rows[0], rows });
+      clipCount += rows.length;
+    }
+    groups.sort((a, b) => compareClips(a.head, b.head));
+    const result = { groups, clipCount, sceneCount: groups.length };
+    if (state.memo.size >= MEMO_LIMIT) state.memo.delete(state.memo.keys().next().value);
+    state.memo.set(key, result);
+    return result;
   }
 
   // ---------------------------------------------------------------- cards
@@ -432,22 +606,94 @@
     );
   }
 
-  function gridHTML(clips, ranked, offset) {
+  function groupHTML(group, rank) {
+    const rows = group.rows;
+    const extra = rows.length - 1;
+    if (!extra) return cardHTML(group.head, rank);
+    const open = state.expanded.has(group.key);
+    const toggleText = open ? "같은 장면 접기" : `같은 장면 ${extra}개 더 보기`;
     return (
-      `<div class="grid">` +
-      clips
-        .map((clip, i) => cardHTML(clip, ranked ? i + offset + 1 : 0))
-        .join("") +
+      `<div class="scene-group" data-group="${esc(group.key)}">` +
+        cardHTML(group.head, rank) +
+        `<button type="button" class="group-toggle${open ? " is-open" : ""}" data-group-toggle="${esc(group.key)}" aria-expanded="${open}">` +
+          ICONS.layers +
+          `<span class="group-count">+${extra}</span>` +
+          `<span class="group-toggle-text">${esc(toggleText)}</span>` +
+          ICONS.chevron +
+        `</button>` +
+        `<div class="group-items"${open ? "" : " hidden"}>` +
+          (open ? rows.slice(1).map((clip) => cardHTML(clip, 0)).join("") : "") +
+        `</div>` +
       `</div>`
     );
   }
 
+  function renderActiveChips() {
+    if (!els.activeFilters) return;
+    const chips = [];
+    if (state.member !== "all") {
+      const member = state.memberMap[state.member];
+      chips.push({
+        type: "member",
+        label: "멤버",
+        value: member ? member.short : state.member,
+        color: member ? member.color : "",
+      });
+    }
+    if (state.date !== "all") {
+      chips.push({ type: "date", label: "날짜", value: dayShort(state.date), color: "" });
+    }
+    const query = state.query.trim();
+    if (query) {
+      chips.push({ type: "query", label: "검색", value: query, color: "" });
+    }
+    if (!chips.length) {
+      els.activeFilters.hidden = true;
+      els.activeFilters.innerHTML = "";
+      return;
+    }
+    els.activeFilters.hidden = false;
+    els.activeFilters.innerHTML =
+      chips
+        .map(
+          (chip) =>
+            `<button type="button" class="filter-chip" data-clear="${chip.type}" aria-label="${esc(chip.label)} 필터 해제"` +
+            (chip.color ? ` style="--mc:${chip.color}"` : "") +
+            `>` +
+            `<span class="chip-key">${esc(chip.label)}</span>` +
+            `<span class="chip-val">${esc(chip.value)}</span>` +
+            `<span class="chip-x" aria-hidden="true">×</span>` +
+            `</button>`
+        )
+        .join("") +
+      `<button type="button" class="filter-reset" data-clear="all">필터 초기화</button>`;
+  }
+
+  function resultCountHTML(result) {
+    const grouped = result.clipCount - result.sceneCount;
+    if (grouped > 0) {
+      return (
+        `<strong>${result.sceneCount}</strong>개 장면 ` +
+        `<span class="result-sub">· 클립 ${result.clipCount}개</span>`
+      );
+    }
+    return `<strong>${result.clipCount}</strong>개 클립`;
+  }
+
   function render() {
-    const list = filteredClips();
+    const result = filteredGroups();
+    const list = result.groups;
     const total = list.length;
     const shown = list.slice(0, state.limit);
+    state.viewGroups = new Map();
+    for (const group of shown) state.viewGroups.set(group.key, group);
 
-    els.resultCount.innerHTML = `<strong>${total}</strong>개 클립`;
+    renderActiveChips();
+    els.resultCount.innerHTML = resultCountHTML(result);
+    const grouped = result.clipCount - result.sceneCount;
+    els.resultCount.title = grouped > 0
+      ? `중복 장면 ${grouped}개를 묶어 ${result.sceneCount}개 장면으로 보여요 (클립 ${result.clipCount}개)`
+      : "";
 
     if (!state.clips.length) {
       els.feed.innerHTML =
@@ -457,37 +703,46 @@
     }
     if (!total) {
       els.feed.innerHTML =
-        `<div class="empty"><strong>조건에 맞는 클립이 없어요</strong>다른 멤버나 날짜를 골라 보세요.</div>`;
+        `<div class="empty"><strong>조건에 맞는 장면이 없어요</strong>다른 멤버나 날짜를 고르거나 검색어를 지워 보세요.</div>`;
       renderMore(total, shown.length);
       return;
     }
 
     let html = "";
     if (state.sort === "popular") {
-      html = gridHTML(shown, true, 0);
+      html =
+        `<div class="grid">` +
+        shown.map((group, i) => groupHTML(group, i + 1)).join("") +
+        `</div>`;
     } else {
-      const groups = new Map();
-      for (const clip of shown) {
-        const key = clip.date || "";
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(clip);
+      const days = new Map();
+      const dayTotals = new Map();
+      for (const group of list) {
+        const key = group.head.date || "";
+        dayTotals.set(key, (dayTotals.get(key) || 0) + 1);
+      }
+      for (const group of shown) {
+        const key = group.head.date || "";
+        if (!days.has(key)) days.set(key, []);
+        days.get(key).push(group);
       }
       const showHead = state.date === "all";
-      for (const [date, clips] of groups) {
+      for (const [date, groups] of days) {
         const label = dayLabel(date);
-        const totalInDay = date === "all" ? total : list.filter((c) => (c.date || "") === date).length;
+        const dayTotal = dayTotals.get(date) || groups.length;
+        const grid = `<div class="grid">` + groups.map((group) => groupHTML(group, 0)).join("") + `</div>`;
         if (showHead && date) {
           html +=
             `<section class="day">` +
               `<h2 class="day-head">` +
                 (label.rel ? `<span class="day-rel">${esc(label.rel)}</span>` : "") +
                 `<span>${esc(label.text)}</span>` +
-                `<span class="day-count">${totalInDay}개</span>` +
+                `<span class="day-count">${dayTotal}개 장면</span>` +
               `</h2>` +
-              gridHTML(clips, false, 0) +
+              grid +
             `</section>`;
         } else {
-          html += gridHTML(clips, false, 0);
+          html += grid;
         }
       }
     }
@@ -606,6 +861,38 @@
     render();
   });
 
+  if (els.activeFilters) {
+    els.activeFilters.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-clear]");
+      if (!btn) return;
+      const type = btn.getAttribute("data-clear");
+      if (type === "member") {
+        state.member = "all";
+        renderMemberPills();
+      } else if (type === "date") {
+        state.date = "all";
+        renderDatePills();
+      } else if (type === "query") {
+        els.searchInput.value = "";
+        els.searchClear.hidden = true;
+        state.query = "";
+      } else if (type === "all") {
+        state.member = "all";
+        state.date = "all";
+        state.query = "";
+        els.searchInput.value = "";
+        els.searchClear.hidden = true;
+        renderMemberPills();
+        renderDatePills();
+      } else {
+        return;
+      }
+      state.limit = PAGE_SIZE;
+      render();
+      syncStickyMetrics();
+    });
+  }
+
   els.sortSegment.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-sort]");
     if (!btn) return;
@@ -623,30 +910,61 @@
     }
   });
 
-  let searchTimer = 0;
-  els.searchInput.addEventListener("input", () => {
-    const value = els.searchInput.value;
-    els.searchClear.hidden = !value;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      state.query = value;
-      state.limit = PAGE_SIZE;
-      render();
-    }, 120);
-  });
-
-  els.searchClear.addEventListener("click", () => {
+  function clearSearch(focus) {
     els.searchInput.value = "";
     els.searchClear.hidden = true;
     state.query = "";
     state.limit = PAGE_SIZE;
     render();
-    els.searchInput.focus();
+    if (focus) els.searchInput.focus();
+  }
+
+  els.searchInput.addEventListener("input", () => {
+    const value = els.searchInput.value;
+    els.searchClear.hidden = !value;
+    state.query = value;
+    state.limit = PAGE_SIZE;
+    render();
   });
+
+  els.searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && els.searchInput.value) {
+      event.preventDefault();
+      clearSearch(true);
+    }
+  });
+
+  els.searchClear.addEventListener("click", () => clearSearch(true));
 
   els.refreshBtn.addEventListener("click", () => loadData({ manual: true }));
 
   els.feed.addEventListener("click", async (event) => {
+    const groupToggle = event.target.closest("[data-group-toggle]");
+    if (groupToggle) {
+      const key = groupToggle.getAttribute("data-group-toggle");
+      const wrap = groupToggle.closest(".scene-group");
+      const box = wrap && wrap.querySelector(".group-items");
+      const view = state.viewGroups.get(key);
+      if (!box || !view) return;
+      const extra = view.rows.length - 1;
+      const open = !state.expanded.has(key);
+      if (open) {
+        state.expanded.add(key);
+        if (!box.childElementCount) {
+          box.innerHTML = view.rows.slice(1).map((clip) => cardHTML(clip, 0)).join("");
+          markLoadedImages();
+        }
+      } else {
+        state.expanded.delete(key);
+        box.innerHTML = "";
+      }
+      box.hidden = !open;
+      groupToggle.setAttribute("aria-expanded", String(open));
+      groupToggle.classList.toggle("is-open", open);
+      const text = groupToggle.querySelector(".group-toggle-text");
+      if (text) text.textContent = open ? "같은 장면 접기" : `같은 장면 ${extra}개 더 보기`;
+      return;
+    }
     const moreBtn = event.target.closest("#moreBtn");
     if (moreBtn) {
       state.limit += PAGE_SIZE;

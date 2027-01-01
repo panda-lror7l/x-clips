@@ -1,5 +1,5 @@
 /* X Clips — 오프라인 캐시 서비스 워커 */
-const SHELL_VERSION = "v3";
+const SHELL_VERSION = "v4";
 const SHELL_CACHE = `x-clips-shell-${SHELL_VERSION}`;
 const DATA_CACHE = "x-clips-data";
 
@@ -11,8 +11,8 @@ const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/style.css?v=3",
-  "./assets/app.js?v=3",
+  "./assets/style.css?v=4",
+  "./assets/app.js?v=4",
   "./assets/favicon.svg",
   "./assets/apple-touch-icon.png",
   "./assets/icon-192.png",
